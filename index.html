@@ -65,7 +65,7 @@
 <body>
   <canvas id="c"></canvas>
   <!-- Music: put a file named abc.mp3 in the SAME folder as this HTML file -->
-  <audio id="bgm" src="abc.mp3" preload="auto" loop></audio>
+  <audio id="bgm" src="abc.mp3" preload="auto"></audio>
   <div id="start">✨ Tap the screen to get started ✨</div>
   <script>
     // Pre-computed drone positions for this one portrait: [x, y, brightness, colourIndex] (x,y in 1/u of portrait width)
@@ -289,7 +289,7 @@
       const t0 = tSettle + .8; if (t < t0) return;
       const msg = 'I don’t need perfect life, just a life where you’re in it.I LOVE YOU SIMRAN SO MUCH';
       ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.font = `italic 600 80px ${SERIF}`;
+      ctx.font = `italic 600 90px ${SERIF}`;
 
       let w100 = 0; for (const ch of msg) w100 += ctx.measureText(ch).width + 14; w100 -= 14;
       const size = Math.min(40, W * .9 / (w100 / 100)), sp = size * .14;
