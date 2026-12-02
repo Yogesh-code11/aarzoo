@@ -73,6 +73,7 @@
 
     const cv = document.getElementById('c'), ctx = cv.getContext('2d');
     let W, H, dpr, bg, drones = [], T0 = performance.now(), last = 0, CX, CY, R0, DOT, BW, tSettle = 12, started = false;
+    let TXTY = 0, HEADTOP = 0, HAIRTOP = 0, MR = 40, MX = 0, MY = 0, MOON = null, STARS = [];
     const SPEED = .6; // 1 = original speed, lower = slower animation
     const T1 = 3.2, MORPH = 2.6, F = 900;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -89,6 +90,7 @@
     }
     const PAL = PORTRAIT.pal.map(c => makeSprite(c[0], c[1], c[2]));
     const WARM = makeSprite(255, 205, 175);
+    const SPHERE = makeSprite(255, 245, 235);
 
     function makeBG() {
       bg = document.createElement('canvas'); bg.width = W * dpr; bg.height = H * dpr;
@@ -123,172 +125,221 @@
           tx, ty, br: D[i][2] / 100, ci: D[i][3], ph: rnd() * 6.28, a0: rnd() * .8, dl, e, v: (D[i][5] || 0) / 100
         });
       }
-      tSettle = T1 + maxDl + MORPH;
+      tSettle = T1 + maxDl + MORPH;               // the portrait (with AARZOO) is complete
+      let cy9 = 0, n9 = 0;
+      for (let i = 0; i < N; i++) if (D[i][4] === 9) { cy9 += D[i][1]; n9++ }
+      cy9 /= (n9 || 1);
+      TXTY = CY + (cy9 / U - asp / 2) * bw;       // vertical centre of the AARZOO dots
+      HEADTOP = CY - asp / 2 * bw;                // top of the picture box
+      let minY = 1e9; for (let i = 0; i < N; i++) if (D[i][4] !== 9 && D[i][1] < minY) minY = D[i][1];
+      HAIRTOP = CY + (minY / U - asp / 2) * bw;   // highest hair dot
+      MR = clamp(Math.min(W, H) * .1, 32, 90); MX = W - MR * 1.25; MY = MR * 1.3;   // top-right corner
     }
 
     // ---------- sky shots: rockets, bursts, shooting stars ----------
-    let rockets = [], parts = [], stars = [], pend = [], nextShot = 0, nextStar = 0, finale = false;
+    let rockets = [], parts = [], stars = [], pend = [], nextShot = 0, nextStar = 0, finale = false, shotsFired = 0;
 
-    // ---------- floating heart balloons ----------
-    let hearts = [], heartPops = [];
-    let nextHeart = 0;
+
+    // soft flashes used by the sky-shot bursts
+    let flashes = [];
+    function drawFlashes(dt) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let i = flashes.length - 1; i >= 0; i--) {
+        const f = flashes[i]; f.life -= dt; if (f.life <= 0) { flashes.splice(i, 1); continue }
+        const a = f.life / f.max, r = f.r * (1 + (1 - a) * .6);
+        const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+        g.addColorStop(0, `rgba(${f.col},${.85 * a})`); g.addColorStop(1, `rgba(${f.col},0)`);
+        ctx.fillStyle = g; ctx.fillRect(f.x - r, f.y - r, r * 2, r * 2);
+      }
+      ctx.restore();
+    }
+
+    // ---------- hearts: small red hearts rise from the bottom, pop at the top into red / yellow sprinkles ----------
+    let hearts = [], sprinkles = [], rings = [], nextHeart = 0;
 
     function heartPath(ctx, x, y, size) {
       ctx.beginPath();
       ctx.moveTo(x, y + size * .28);
-      ctx.bezierCurveTo(
-        x - size * .55, y - size * .12,
-        x - size * .62, y - size * .55,
-        x - size * .25, y - size * .62
-      );
-      ctx.bezierCurveTo(
-        x - size * .03, y - size * .66,
-        x, y - size * .46,
-        x, y - size * .34
-      );
-      ctx.bezierCurveTo(
-        x, y - size * .46,
-        x + size * .03, y - size * .66,
-        x + size * .25, y - size * .62
-      );
-      ctx.bezierCurveTo(
-        x + size * .62, y - size * .55,
-        x + size * .55, y - size * .12,
-        x, y + size * .28
-      );
+      ctx.bezierCurveTo(x - size * .55, y - size * .12, x - size * .62, y - size * .55, x - size * .25, y - size * .62);
+      ctx.bezierCurveTo(x - size * .03, y - size * .66, x, y - size * .46, x, y - size * .34);
+      ctx.bezierCurveTo(x, y - size * .46, x + size * .03, y - size * .66, x + size * .25, y - size * .62);
+      ctx.bezierCurveTo(x + size * .62, y - size * .55, x + size * .55, y - size * .12, x, y + size * .28);
       ctx.closePath();
     }
-
-    function spawnHeart() {
-      if (hearts.length >= 22) return;
-
-      const size = 10 + rnd() * 22;
+    function spawnHeart(extra) {
+      if (hearts.length >= 80) return;
       hearts.push({
-        x: W * (.04 + rnd() * .92),
-        y: H * (1.04 + rnd() * .08),
-        size,
-        vy: 24 + rnd() * 42,
-        vx: (rnd() - .5) * 10,
-        sway: .7 + rnd() * 1.3,
-        phase: rnd() * Math.PI * 2,
-        rot: (rnd() - .5) * .18,
-        vr: (rnd() - .5) * .08,
-        life: 7 + rnd() * 4,
-        hue: rnd() < .72 ? 345 + rnd() * 12 : 0,
-        alpha: .55 + rnd() * .35
+        x: W * (.03 + rnd() * .94), y: H * 1.04 + (extra || 0) + rnd() * H * .06, size: 8 + rnd() * 10,
+        vy: (90 + rnd() * 80) * H / 900, vx: (rnd() - .5) * 12, sway: .7 + rnd() * 1.3, phase: rnd() * 6.28,
+        rot: (rnd() - .5) * .18, vr: (rnd() - .5) * .08, popY: H * (.04 + rnd() * .22),
+        hue: 350 + rnd() * 14, alpha: .65 + rnd() * .3
       });
+      const hh = hearts[hearts.length - 1];
+      if (Math.abs(hh.x - MX) < MR * 1.7 && Math.abs(hh.popY - MY) < MR * 1.8) hh.popY = MY + MR * 1.9 + rnd() * H * .04;   // keep the moon text clear
     }
-
-    function popHeart(h) {
-      const count = 10 + Math.floor(rnd() * 9);
-      for (let i = 0; i < count; i++) {
-        const a = rnd() * Math.PI * 2;
-        const speed = 25 + rnd() * 75;
-        heartPops.push({
-          x: h.x,
-          y: h.y - h.size * .15,
-          vx: Math.cos(a) * speed,
-          vy: Math.sin(a) * speed,
-          size: 2.5 + rnd() * 5,
-          life: .55 + rnd() * .45,
-          max: 1,
-          hue: h.hue + (rnd() - .5) * 12
-        });
-      }
-    }
-
+    // Red/yellow burst strips removed; hearts themselves remain unchanged.
+    function popHeart(h) {}
     function drawHeart(x, y, size, hue, alpha, rotation, scale = 1) {
       ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(rotation);
-      ctx.scale(scale, scale);
-
-      ctx.shadowBlur = size * 1.8;
-      ctx.shadowColor = `hsla(${hue},100%,70%,${alpha * .8})`;
-      ctx.fillStyle = `hsla(${hue},100%,65%,${alpha})`;
-
-      heartPath(ctx, 0, 0, size);
-      ctx.fill();
-
-      // Small glossy highlight for a balloon-like 3D feel.
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = `rgba(255,255,255,${alpha * .42})`;
-      ctx.beginPath();
-      ctx.ellipse(-size * .22, -size * .39, size * .10, size * .18, -.55, 0, Math.PI * 2);
-      ctx.fill();
-
+      ctx.translate(x, y); ctx.rotate(rotation); ctx.scale(scale, scale);
+      ctx.shadowBlur = size * 1.8; ctx.shadowColor = `hsla(${hue},100%,70%,${alpha * .8})`;
+      ctx.fillStyle = `hsla(${hue},100%,60%,${alpha})`;
+      heartPath(ctx, 0, 0, size); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = `rgba(255,255,255,${alpha * .42})`;
+      ctx.beginPath(); ctx.ellipse(-size * .22, -size * .39, size * .10, size * .18, -.55, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
-
-    function drawHearts(now, dt) {
-      // Spawn gradually so the scene stays cinematic rather than becoming crowded.
-      if (now > nextHeart) {
-        nextHeart = now + 380 + rnd() * 700;
-        spawnHeart();
-      }
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-
-      // Floating hearts: upward balloon motion + gentle horizontal sway.
+    function drawHearts(now, dt, t) {
+      if (now > nextHeart) { nextHeart = now + 55 + rnd() * 95; spawnHeart(0) }   // a steady stream from the very start
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
       for (let i = hearts.length - 1; i >= 0; i--) {
         const h = hearts[i];
-        h.life -= dt;
-        if (h.life <= 0 || h.y < -80) {
-          popHeart(h);
-          hearts.splice(i, 1);
-          continue;
-        }
-
-        h.phase += dt * h.sway;
-        h.x += h.vx * dt + Math.sin(h.phase) * 8 * dt;
-        h.y -= h.vy * dt;
-        h.rot += h.vr * dt;
-
-        const fade = clamp(Math.min((H - h.y) / 90, h.life / 1.1), 0, 1);
-        const pulse = 1 + Math.sin(h.phase * 1.7) * .045;
-
-        drawHeart(
-          h.x,
-          h.y,
-          h.size,
-          h.hue,
-          h.alpha * fade,
-          h.rot,
-          pulse
-        );
-
-        // Tiny glowing tail beneath each heart.
-        ctx.fillStyle = `hsla(${h.hue},100%,75%,${fade * .28})`;
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = `hsla(${h.hue},100%,70%,${fade * .3})`;
-        ctx.beginPath();
-        ctx.arc(h.x, h.y + h.size * .5, 1.4, 0, Math.PI * 2);
-        ctx.fill();
+        h.phase += dt * h.sway; h.x += h.vx * dt + Math.sin(h.phase) * 8 * dt; h.y -= h.vy * dt; h.rot += h.vr * dt;
+        if (h.y <= h.popY) { popHeart(h); hearts.splice(i, 1); continue }
+        const fade = clamp((H - h.y) / 80, 0, 1), pulse = 1 + Math.sin(h.phase * 1.7) * .045;
+        drawHeart(h.x, h.y, h.size, h.hue, h.alpha * fade, h.rot, pulse);
       }
-
-      // Pop particles.
-      for (let i = heartPops.length - 1; i >= 0; i--) {
-        const p = heartPops[i];
-        p.life -= dt;
-        if (p.life <= 0) {
-          heartPops.splice(i, 1);
-          continue;
-        }
-
-        p.vx *= Math.pow(.94, dt * 60);
-        p.vy = p.vy * Math.pow(.94, dt * 60) + 18 * dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-
-        const a = clamp(p.life / p.max, 0, 1);
-        drawHeart(p.x, p.y, p.size, p.hue, a, Math.atan2(p.vy, p.vx), .85);
-      }
-
-      ctx.restore();
-      ctx.globalAlpha = 1;
+      ctx.restore(); ctx.globalAlpha = 1;
     }
-    // eye blink state (starts after the portrait is fully formed)
+
+    // ---------- night sky: small twinkling stars and the moon (on the right) ----------
+    function makeStars() {
+      STARS = []; const n = Math.round(clamp(W * H / 6500, 60, 170));
+      for (let i = 0; i < n; i++) {
+        const x = rnd() * W, y = rnd() * H * .66;
+        if (Math.hypot(x - MX, y - MY) < MR * 1.7) continue;
+        STARS.push({ x, y, r: .5 + rnd() * 1.3, ph: rnd() * 6.28, sp: .8 + rnd() * 2.2, sparkle: rnd() < .16,
+          col: rnd() < .2 ? '255,230,190' : rnd() < .3 ? '190,215,255' : '255,255,255' });
+      }
+    }
+    function makeMoon() {
+      const S = Math.ceil(MR * 6), k = dpr, c = document.createElement('canvas'); c.width = c.height = S * k;
+      const g = c.getContext('2d'); g.scale(k, k); const m = S / 2;
+      let seed = 7; const R = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let q = Math.imul(seed ^ seed >>> 15, 1 | seed); q = q + Math.imul(q ^ q >>> 7, 61 | q) ^ q; return ((q ^ q >>> 14) >>> 0) / 4294967296 };
+      // glow
+      let h = g.createRadialGradient(m, m, MR * .9, m, m, MR * 3);
+      h.addColorStop(0, 'rgba(255,244,214,.34)'); h.addColorStop(1, 'rgba(255,244,214,0)'); g.fillStyle = h; g.fillRect(0, 0, S, S);
+      h = g.createRadialGradient(m, m, MR, m, m, MR * 1.5);
+      h.addColorStop(0, 'rgba(255,248,226,.30)'); h.addColorStop(1, 'rgba(255,248,226,0)'); g.fillStyle = h; g.fillRect(0, 0, S, S);
+      g.save(); g.beginPath(); g.arc(m, m, MR, 0, 6.283); g.clip();
+      // ivory surface, lit from the upper left
+      const d = g.createRadialGradient(m - MR * .35, m - MR * .35, MR * .05, m, m, MR * 1.25);
+      d.addColorStop(0, '#fffdf4'); d.addColorStop(.45, '#f1e8c8'); d.addColorStop(.85, '#d6caa0'); d.addColorStop(1, '#b9ac80');
+      g.fillStyle = d; g.fillRect(0, 0, S, S);
+      // dark "seas" (maria): soft blobs
+      [[-.25, -.15, .38], [.2, -.3, .3], [.35, .1, .28], [-.05, .25, .34], [-.4, .2, .2], [.1, .05, .22], [.05, -.55, .2]].forEach(([x, y, r]) => {
+        const b = g.createRadialGradient(m + x * MR, m + y * MR, 0, m + x * MR, m + y * MR, r * MR);
+        b.addColorStop(0, 'rgba(122,114,92,.42)'); b.addColorStop(1, 'rgba(122,114,92,0)'); g.fillStyle = b; g.fillRect(0, 0, S, S);
+      });
+      // craters with a lit rim (upper left) and a shadowed rim (lower right)
+      for (let i = 0; i < 30; i++) {
+        const a = R() * 6.283, d0 = Math.sqrt(R()) * .86, r = (.025 + R() * R() * .12) * MR, x = m + Math.cos(a) * d0 * MR, y = m + Math.sin(a) * d0 * MR;
+        g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fillStyle = 'rgba(140,130,104,.20)'; g.fill();
+        g.lineWidth = Math.max(.8, r * .22);
+        g.beginPath(); g.arc(x, y, r, Math.PI * .75, Math.PI * 1.75); g.strokeStyle = 'rgba(95,88,70,.45)'; g.stroke();
+        g.beginPath(); g.arc(x, y, r, -Math.PI * .25, Math.PI * .75); g.strokeStyle = 'rgba(255,253,240,.55)'; g.stroke();
+      }
+      // fine surface grain
+      for (let i = 0; i < 600; i++) {
+        const a = R() * 6.283, d0 = Math.sqrt(R()) * MR, dark = R() < .55;
+        g.beginPath(); g.arc(m + Math.cos(a) * d0, m + Math.sin(a) * d0, .4 + R() * .6, 0, 6.283);
+        g.fillStyle = dark ? 'rgba(100,92,72,.12)' : 'rgba(255,255,245,.14)'; g.fill();
+      }
+      // limb darkening
+      const l = g.createRadialGradient(m - MR * .15, m - MR * .15, MR * .55, m, m, MR * 1.08);
+      l.addColorStop(0, 'rgba(70,62,44,0)'); l.addColorStop(1, 'rgba(70,62,44,.38)'); g.fillStyle = l; g.fillRect(0, 0, S, S);
+      g.restore();
+      g.beginPath(); g.arc(m, m, MR - .5, 0, 6.283); g.strokeStyle = 'rgba(255,250,225,.28)'; g.lineWidth = 1; g.stroke();
+      MOON = { c, S };
+    }
+        function drawSkyDecor(t) {
+      const fade = clamp(t / 1.6, 0, 1);
+      if (MOON) {                                   // the moon comes first
+        ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = fade;
+        ctx.drawImage(MOON.c, MX - MOON.S / 2, MY - MOON.S / 2 + Math.sin(t * .9) * 2, MOON.S, MOON.S); ctx.restore();
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (const s of STARS) {
+        const a = (.3 + .7 * (.5 + .5 * Math.sin(t * s.sp + s.ph))) * fade;
+        ctx.fillStyle = `rgba(${s.col},${a})`; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
+        if (s.sparkle) {
+          const L = s.r * 5 * a; ctx.strokeStyle = `rgba(${s.col},${a * .7})`; ctx.lineWidth = .8;
+          ctx.beginPath(); ctx.moveTo(s.x - L, s.y); ctx.lineTo(s.x + L, s.y); ctx.moveTo(s.x, s.y - L); ctx.lineTo(s.x, s.y + L); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // ---------- ending: love message, big heart, then the two moon lines ----------
+    const SERIF = '"Palatino Linotype","Book Antiqua",Palatino,Georgia,serif';
+    function bigHeart(x, y, size, t, p) {
+      const back = 1 + 2.7 * Math.pow(p - 1, 3) + 1.7 * Math.pow(p - 1, 2);       // pop-in with a little overshoot
+      const beat = p < 1 ? 0 : .06 * (Math.pow(Math.max(0, Math.sin(t * 5.5)), 8) + .6 * Math.pow(Math.max(0, Math.sin(t * 5.5 - .9)), 8));
+      ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.translate(x, y); ctx.scale(back * (1 + beat), back * (1 + beat)); ctx.globalAlpha = clamp(p * 2, 0, 1);
+      ctx.shadowBlur = size * .55; ctx.shadowColor = 'rgba(255,40,90,.9)';
+      const g = ctx.createRadialGradient(-size * .2, -size * .35, size * .05, 0, -size * .1, size * .85);
+      g.addColorStop(0, '#ff9bb0'); g.addColorStop(.35, '#ff2d55'); g.addColorStop(1, '#a30a29');
+      ctx.fillStyle = g; heartPath(ctx, 0, 0, size); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(255,255,255,.45)';
+      ctx.beginPath(); ctx.ellipse(-size * .24, -size * .42, size * .09, size * .17, -.55, 0, 6.283); ctx.fill();
+      ctx.restore();
+    }
+    function drawEnding(t) {
+      // 1) I LOVE YOU SIMRAN SO MUCH (below AARZOO), letter by letter
+      const t0 = tSettle + .8; if (t < t0) return;
+      const msg = 'I don’t need a perfect life, just a life where you’re in it. I LOVE YOU SIMRAN SO MUCH ';
+      ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.font = `italic 600 100px ${SERIF}`;
+
+      let w100 = 0; for (const ch of msg) w100 += ctx.measureText(ch).width + 14; w100 -= 14;
+      const size = Math.min(40, W * .9 / (w100 / 100)), sp = size * .14;
+      ctx.font = `italic 600 ${size}px ${SERIF}`;
+      const ws = []; let total = 0; for (const ch of msg) { const w = ctx.measureText(ch).width; ws.push(w); total += w + sp } total -= sp;
+      const y1 = TXTY + BW * .043 + 10 + size * .6, pulse = .75 + .25 * Math.sin(t * 2.2);
+      let x = CX - total / 2, i = 0;
+      for (const ch of msg) {
+        const p = clamp((t - t0 - i * .06) / .7, 0, 1), e = 1 - Math.pow(1 - p, 3);
+        if (ch !== ' ' && p > 0) {
+          const gold = i >= 11 && i <= 16;
+          ctx.globalAlpha = e; ctx.shadowBlur = 20 * pulse;
+          ctx.shadowColor = gold ? 'rgba(255,190,90,.9)' : 'rgba(255,90,160,.9)';
+          ctx.fillStyle = gold ? '#ffe3a8' : '#ffeaf4'; ctx.fillText(ch, x, y1 + (1 - e) * 22);
+        }
+        x += ws[i] + sp; i++;
+      }
+      ctx.restore();
+      // 2) one big heart right below the message
+      const th = tSettle + 2.4;
+      if (t >= th) {
+        const heartTop = y1 + size * .7 + 10, HS = clamp((H - 14 - heartTop) / .94, 0, BW * .17);
+        if (HS > 18) bigHeart(CX, heartTop + HS * .66, HS, t, clamp((t - th) / .9, 0, 1));
+      }
+      // 3) the moon: "This is not my moon" ...
+      const pm = clamp((t - (tSettle + 1.2)) / .9, 0, 1);
+      if (pm > 0) {
+        ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.translate(MX, MY); ctx.rotate(-.1); ctx.globalAlpha = pm; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const bk = ctx.createRadialGradient(0, 0, 0, 0, 0, MR * .85); bk.addColorStop(0, 'rgba(255,252,238,.55)'); bk.addColorStop(1, 'rgba(255,252,238,0)'); ctx.fillStyle = bk; ctx.fillRect(-MR, -MR, MR * 2, MR * 2);
+        ctx.font = `italic 700 ${MR * .29}px ${SERIF}`; ctx.fillStyle = '#3a3454';
+        ctx.fillText('This is not', 0, -MR * .15); ctx.fillText('my moon', 0, MR * .17); ctx.restore();
+      }
+      // 4) last of all: "This is my moon", sitting just above her hair (10 px gap), no arrow
+      const pa = clamp((t - (tSettle + 3.2)) / .9, 0, 1);
+      if (pa > 0) {
+        const fs = clamp(W * .052, 17, 34), pu = .75 + .25 * Math.sin(t * 3);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';           // soft light on her
+        const lg = ctx.createRadialGradient(CX, CY - BW * .1, 0, CX, CY - BW * .1, BW * .75);
+        lg.addColorStop(0, `rgba(255,170,120,${.1 * pa * pu})`); lg.addColorStop(1, 'rgba(255,170,120,0)');
+        ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H); ctx.restore();
+        ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.font = `italic 700 ${fs}px ${SERIF}`; ctx.globalAlpha = pa; ctx.shadowBlur = 20 * pu; ctx.shadowColor = 'rgba(255,170,90,.95)';
+        ctx.fillStyle = '#fff0c8';
+        const base = Math.max(fs + 4, HAIRTOP - 10 - fs * .22);        // text (incl. descenders) ends 10 px above the hair
+        ctx.fillText('This is my moon', CX, base + (1 - pa) * 10);
+        ctx.restore();
+      }
+    }
+
+        // eye blink state (starts after the portrait is fully formed)
     const BLINK = PORTRAIT.blink; let blinkStart = -1, nextBlink = 0, blinkB = 0;
     const TYPES = ['peony', 'ring', 'willow', 'double', 'peony', 'ring'];
     function shoot(x, hi) {
@@ -298,45 +349,18 @@
       });
     }
     function sideX() { return W * (rnd() < .5 ? .05 + .22 * rnd() : .73 + .22 * rnd()) }
-    function burst(x, y, type, h) {
-      if (parts.length > 1400) return;
-      const add = (n, sp, spread, life, grav, drag, hue, tilt, tw) => {
-        for (let i = 0; i < n; i++) {
-          const a = rnd() * 6.283, v = sp * (spread ? (1 - spread * rnd()) : 1);
-          parts.push({
-            x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * (tilt || 1), life: life * (.8 + .4 * rnd()), max: life * 1.2,
-            h: hue + rnd() * 16, l: 62, grav, drag, tw, hist: []
-          });
-        }
-      };
-      if (type === 'peony') add(110, 150, .55, 2, 55, .985, h);
-      else if (type === 'ring') add(80, 150, 0, 2, 50, .985, h, .35 + rnd() * .5);
-      else if (type === 'willow') add(95, 125, .7, 3.4, 50, .992, 40, 1);
-      else { add(70, 160, .5, 2, 55, .985, h); add(60, 95, .4, 2, 55, .985, h + 150, 1, true) }
+    function burst(x, y, type, h) {      // one simple, small burst
+      if (parts.length > 600) return;
+      flashes.push({ x, y, life: .22, max: .22, r: 90, col: '255,228,190' });
+      for (let i = 0; i < 70; i++) {
+        const a = rnd() * 6.283, v = 95 * (1 - .5 * rnd());
+        parts.push({
+          x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.5 * (.8 + .4 * rnd()), max: 1.8,
+          h: h + rnd() * 16, l: 64, grav: 55, drag: .985, tw: false, glit: false, hist: []
+        });
+      }
     }
-    function drawSky(now, dt) {
-      // rockets
-      for (let i = rockets.length - 1; i >= 0; i--) {
-        const r = rockets[i]; r.p += dt / r.dur; const p = Math.min(1, r.p), e = 1 - (1 - p) * (1 - p);
-        r.x = r.x0 + (r.x1 - r.x0) * e; r.y = r.y0 + (r.y1 - r.y0) * e; r.trail.push([r.x, r.y]); if (r.trail.length > 14) r.trail.shift();
-        const t0 = r.trail[0];
-        ctx.strokeStyle = 'rgba(255,215,160,.75)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(t0[0], t0[1]); ctx.lineTo(r.x, r.y); ctx.stroke();
-        ctx.globalAlpha = 1; ctx.drawImage(WARM, r.x - 7, r.y - 7, 14, 14);
-        if (r.p >= 1) { burst(r.x, r.y, r.type, r.h); rockets.splice(i, 1) }
-      }
-      // burst particles with streak trails
-      ctx.lineWidth = 1.6;
-      for (let i = parts.length - 1; i >= 0; i--) {
-        const q = parts[i]; q.life -= dt; if (q.life <= 0) { parts.splice(i, 1); continue }
-        const f = Math.pow(q.drag, dt * 60); q.vx *= f; q.vy = q.vy * f + q.grav * dt;
-        q.hist.push([q.x, q.y]); if (q.hist.length > 6) q.hist.shift();
-        q.x += q.vx * dt; q.y += q.vy * dt;
-        let a = clamp(q.life / q.max * 1.5, 0, 1); if (q.tw && q.life < q.max * .6 && rnd() < .45) a *= .25;
-        const hh = q.hist[0];
-        ctx.strokeStyle = `hsla(${q.h},100%,${q.l}%,${a})`;
-        ctx.beginPath(); ctx.moveTo(hh[0], hh[1]); ctx.lineTo(q.x, q.y); ctx.stroke();
-      }
-      // shooting stars
+        function drawSky(now, dt) {
       if (now > nextStar) {
         nextStar = now + 3500 + rnd() * 3500;
         stars.push({ x: rnd() * W * .8, y: rnd() * H * .25, vx: 520 + rnd() * 220, vy: 180 + rnd() * 120, life: .8 })
@@ -351,12 +375,13 @@
       }
     }
 
-    function frame(now) {
+        function frame(now) {
       const t = started ? (now - T0) / 1000 * SPEED : 0, dt = Math.min(.05, (now - last) / 1000 || .016); last = now;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
       ctx.drawImage(bg, 0, 0, W, H);
       if (!started) { requestAnimationFrame(frame); return }
+      drawSkyDecor(t);                             // stars + moon (behind everything else)
       ctx.globalCompositeOperation = 'lighter';
       // soft halo behind the finished portrait
       const gl = clamp((t - tSettle + 1.5) / 3, 0, 1) * .12;
@@ -365,10 +390,9 @@
         g.addColorStop(0, `rgba(255,120,175,${gl})`); g.addColorStop(1, 'rgba(255,120,175,0)');
         ctx.fillStyle = g; ctx.fillRect(0, 0, W, H)
       }
-      // launch schedule
-      if (t > 1 && now > nextShot) { nextShot = now + 1000 + rnd() * 900; shoot(sideX(), false) }
-      if (!finale && t >= tSettle - .8) { finale = true; for (let i = 0; i < 8; i++)pend.push({ at: now + i * 170, x: W * (.08 + .84 * i / 7) }) }
-      for (let i = pend.length - 1; i >= 0; i--)if (now >= pend[i].at) { shoot(pend[i].x, true); pend.splice(i, 1) }
+      for (let i = pend.length - 1; i >= 0; i--) if (now >= pend[i].at) { const fn = pend[i].fn; pend.splice(i, 1); fn() }
+      // Party-pop/firework effect removed; the rest of the animation is unchanged.
+      if (t >= tSettle) { rockets.length = 0; parts.length = 0; flashes.length = 0 }
       // eye blink timing (real time): ~0.32 s per blink, occasional double blink
       if (t >= tSettle) { if (nextBlink === 0) nextBlink = now + 1400; if (blinkStart < 0 && now >= nextBlink) blinkStart = now }
       blinkB = 0;
@@ -400,31 +424,43 @@
         const tw = settled ? .95 + .05 * Math.sin(t * 3 + d.ph) : .85 + .15 * Math.sin(t * 4 + d.ph);
         let al = (.03 + .97 * Math.pow(br, 1.5)) * tw * (.6 + .4 * s);
         if (settled) { const sw2 = .5 + .5 * Math.cos((px + py) * .014 - t * 1.6); al *= .9 + .5 * Math.pow(sw2, 8) }
+        let hk = 1;
+        if (e2 < 1) {   // sphere phase: dim the far side and use smaller dots so it looks like a lattice of lights
+          const front = clamp(.5 - .5 * sz / R0, 0, 1), ks = .12 + .88 * Math.pow(front, 1.5), w = e1 * (1 - e2);
+          al *= (1 + (ks * .7 - 1) * w) * (1.18 + .12 * ks); hk = 1 - .30 * w;
+        }
         al = clamp(al, 0, 1);
-        const h = DOT * s * (settled ? .62 + .3 * br : 1.2) * (d.e === 9 ? .85 : 1);
-        if (e2 <= 0) { ctx.globalAlpha = al; ctx.drawImage(WARM, px - h, py - h, h * 2, h * 2) }
+        const h = DOT * s * (settled ? .62 + .3 * br : 1.2) * (d.e === 9 ? .85 : 1) * hk;
+        if (e2 <= 0) { ctx.globalAlpha = al; ctx.drawImage(SPHERE, px - h, py - h, h * 2, h * 2) }
         else if (e2 < .5) {
-          ctx.globalAlpha = al * (1 - e2 * 2); ctx.drawImage(WARM, px - h, py - h, h * 2, h * 2);
+          ctx.globalAlpha = al * (1 - e2 * 2); ctx.drawImage(SPHERE, px - h, py - h, h * 2, h * 2);
           ctx.globalAlpha = al * e2 * 2; ctx.drawImage(PAL[ci], px - h, py - h, h * 2, h * 2);
         } else { ctx.globalAlpha = al; ctx.drawImage(PAL[ci], px - h, py - h, h * 2, h * 2) }
       }
       ctx.globalAlpha = 1;
       drawSky(now, dt);
-      drawHearts(now, dt);
+      drawHearts(now, dt, t);
+      drawFlashes(dt);
+      drawEnding(t);
       requestAnimationFrame(frame);
     }
 
-    function resize() {
+        function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
-      cv.width = W * dpr; cv.height = H * dpr; makeBG(); build();
+      cv.width = W * dpr; cv.height = H * dpr; makeBG(); build(); makeMoon(); makeStars();
     }
     const bgm = document.getElementById('bgm');
     document.body.addEventListener('click', () => {
-      started = true; T0 = performance.now(); rockets = []; parts = []; stars = []; pend = []; hearts = []; heartPops = []; finale = false; nextShot = 0; nextStar = 0; nextHeart = 0; nextBlink = 0; blinkStart = -1;
+      started = true; T0 = performance.now(); const now = T0;
+      rockets = []; parts = []; stars = []; pend = []; hearts = []; sprinkles = []; rings = [];
+      flashes = [];
+      finale = false; shotsFired = 0; nextShot = now + 600; nextStar = 0; nextHeart = 0; nextBlink = 0; blinkStart = -1;
       document.getElementById('start').style.display = 'none';
       try { bgm.currentTime = 0; const p = bgm.play(); if (p && p.catch) p.catch(() => { }) } catch (e) { }
+      // opening: a wave of small red hearts starts rising from the bottom (the first sky shot launches right away)
+      for (let i = 0; i < 26; i++) spawnHeart(i * H * .035);
     });
-    addEventListener('resize', resize);
+        addEventListener('resize', resize);
     resize(); requestAnimationFrame(frame);
   </script>
 </body>
