@@ -320,7 +320,7 @@
         ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.translate(MX, MY); ctx.rotate(-.1); ctx.globalAlpha = pm; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         const bk = ctx.createRadialGradient(0, 0, 0, 0, 0, MR * .85); bk.addColorStop(0, 'rgba(255,252,238,.55)'); bk.addColorStop(1, 'rgba(255,252,238,0)'); ctx.fillStyle = bk; ctx.fillRect(-MR, -MR, MR * 2, MR * 2);
         ctx.font = `italic 700 ${MR * .29}px ${SERIF}`; ctx.fillStyle = '#3a3454';
-        ctx.fillText('This is not', 0, -MR * .15); ctx.fillText('my moon', 0, MR * .17); ctx.restore();
+        ctx.fillText('others', 0, -MR * .15); ctx.fillText('moon', 0, MR * .17); ctx.restore();
       }
       // 4) last of all: "This is my moon", sitting just above her hair (10 px gap), no arrow
       const pa = clamp((t - (tSettle + 3.2)) / .9, 0, 1);
@@ -334,7 +334,7 @@
         ctx.font = `italic 700 ${fs}px ${SERIF}`; ctx.globalAlpha = pa; ctx.shadowBlur = 20 * pu; ctx.shadowColor = 'rgba(255,170,90,.95)';
         ctx.fillStyle = '#fff0c8';
         const base = Math.max(fs + 4, HAIRTOP - 10 - fs * .22);        // text (incl. descenders) ends 10 px above the hair
-        ctx.fillText('This is my moon', CX, base + (1 - pa) * 10);
+        ctx.fillText('my moon', CX, base + (1 - pa) * 10);
         ctx.restore();
       }
     }
