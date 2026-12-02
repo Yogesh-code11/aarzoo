@@ -289,7 +289,7 @@
       const t0 = tSettle + .8; if (t < t0) return;
       const msg = 'I don’t need perfect life, just a life where you’re in it.I LOVE YOU SIMRAN SO MUCH';
       ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.font = `italic 600 60px ${SERIF}`;
+      ctx.font = `italic 600 80px ${SERIF}`;
 
       let w100 = 0; for (const ch of msg) w100 += ctx.measureText(ch).width + 14; w100 -= 14;
       const size = Math.min(40, W * .9 / (w100 / 100)), sp = size * .14;
